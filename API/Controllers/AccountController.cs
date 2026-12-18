@@ -1,60 +1,51 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Security.Cryptography;
-using System.Text;
-using System.Threading.Tasks;
 using API.Data;
 using API.DTOs;
 using API.Entities;
 using API.Extensions;
 using API.Interfaces;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace API.Controllers
 {
-    public class AccountController(AppDbContext context, ITokenService tokenService) : BaseApiController
+    public class AccountController(UserManager<AppUser> userManager, ITokenService tokenService) : BaseApiController
     {
         [HttpPost("register")]
         public async Task<ActionResult<UserDTO>> Register(RegisterDTO registerDTO)
         {
-            if(await EmailExists(registerDTO.Email)) return BadRequest("Email Exists");
-
-            using var hmac = new HMACSHA512();
-
             var user = new AppUser
             {
                 DisplayName = registerDTO.DisplayName,
                 Email = registerDTO.Email,
-                PasswordHash = hmac.ComputeHash(Encoding.UTF8.GetBytes(registerDTO.Password)),
-                PasswordSalt = hmac.Key
+                UserName = registerDTO.Email                
             };
-            context.AppUsers.Add(user);
-            await context.SaveChangesAsync();
-            return user.ToDTO(tokenService);
+            var result = await userManager.CreateAsync(user, registerDTO.Password);
+            if(!result.Succeeded)
+            {
+                foreach (var error in result.Errors)
+                {
+                    ModelState.AddModelError("identity", error.Description);
+                }
+
+                return ValidationProblem();
+            }
+            var roleResult = await userManager.AddToRoleAsync(user, "Member");
+            return await user.ToDTO(tokenService);
         }
 
         [HttpPost("login")]
         public async Task<ActionResult<UserDTO>> Login(LoginDTO loginDTO)
         {
-            var user = await context.AppUsers.SingleOrDefaultAsync(x=>x.Email == loginDTO.Email);
-            if(user == null) return Unauthorized("Invalid Email");
+            var user = await userManager.FindByEmailAsync(loginDTO.Email);
+            if(user == null) return Unauthorized("Invalid Email");  
 
-            using var hmac = new HMACSHA512(user.PasswordSalt);
-            var computedHash = hmac.ComputeHash(Encoding.UTF8.GetBytes(loginDTO.Password));
+            var result = await userManager.CheckPasswordAsync(user, loginDTO.Password);  
+            if(!result) return Unauthorized("Invalid Password");
 
-            for(var i=0; i< computedHash.Length; i++)
-            {
-                if(computedHash[i] != user.PasswordHash[i]) return Unauthorized("Invalid Password");
-            }
-
-            return user.ToDTO(tokenService);
+            return await user.ToDTO(tokenService);
         }
         
-        private async Task<bool> EmailExists(string email)
-        {
-            return await context.AppUsers.AnyAsync(x => x.Email.ToLower() == email.ToLower());
-        }
     }
 }

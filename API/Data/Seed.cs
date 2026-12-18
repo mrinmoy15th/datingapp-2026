@@ -5,15 +5,16 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using API.DTOs;
 using API.Entities;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace API.Data
 {
     public class Seed
     {
-        public static async Task SeedUsers(AppDbContext context)
+        public static async Task SeedUsers(UserManager<AppUser> userManager)
         {
-            if (await context.AppUsers.AnyAsync()) return;
+            if (await userManager.Users.AnyAsync()) return;
 
             var memberData = await File.ReadAllTextAsync("Data/UserSeedData.json");
             var members = JsonSerializer.Deserialize<List<SeedUserDTO>>(memberData);
@@ -24,9 +25,6 @@ namespace API.Data
                 return;
             }
 
-            using var hmac = new System.Security.Cryptography.HMACSHA512();
-
-
             foreach (var member in members)
             {   
                 var user = new AppUser
@@ -34,9 +32,8 @@ namespace API.Data
                     Id = member.Id,
                     DisplayName = member.DisplayName,
                     Email = member.Email,
+                    UserName = member.Email,
                     ImageUrl = member.ImageUrl,
-                    PasswordHash = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes("Pa$$w0rd")),
-                    PasswordSalt = hmac.Key,
                     Member = new Member
                     {
                         Id = member.Id,
@@ -58,10 +55,23 @@ namespace API.Data
                     MemberId = member.Id
                 });
 
-                context.AppUsers.Add(user);
+                var result = await userManager.CreateAsync(user, "Pa$$w0rd");
+                if(!result.Succeeded)
+                {
+                    Console.WriteLine(result.Errors.First().Description);
+                }
+                await userManager.AddToRoleAsync(user, "Member");
             }
 
-            await context.SaveChangesAsync();
+            var admin = new AppUser
+            {
+                UserName  = "admin@test.com",
+                Email = "admin@test.com",
+                DisplayName = "Admin"
+            };
+
+            await userManager.CreateAsync(admin, "Pa$$w0rd");
+            await userManager.AddToRolesAsync(admin, ["Admin", "Moderator"]);
         }
     }
 }
